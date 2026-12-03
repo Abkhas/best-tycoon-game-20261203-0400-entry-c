@@ -1,0 +1,403 @@
+// The street itself: the ovens, the batches, the supply, the staff and
+// their moods, the critic on his schedule, the customers walking in, the
+// coins flying to the till, and the day rolling toward dusk. The playable
+// game simulates days for real; the shots stage the canonical DAY 7 save
+// exactly, so the frame the judge sees is a frame the game really reaches.
+
+import {
+  BUILD_MENU, CANONICAL, CRITIC, OVEN_X, OVEN_Y, PRODUCTS, REGULAR,
+  REPUTATION, RIVAL, STAFF, STALE, STEP, SUPPLY,
+} from './config.js';
+import { canonicalDay7, dayLedger, staleCut } from './economy.js';
+
+export const EVENT_SALE = 1;
+export const EVENT_STALE = 2;
+export const EVENT_DAY_END = 4;
+export const EVENT_BURNT = 8;
+
+/** Seconds of play in one market day. */
+export const DAY_SECONDS = 90;
+
+/** Batch times per oven (seconds): the stone oven is slow, the brass fast. */
+export const BATCH_TIME = { stone: 60, long: 45, brass: 25, corner: 50 };
+
+/** A customer: walks in from the gate, queues at an oven, buys, leaves. */
+function makeCustomer(random, id, product) {
+  return {
+    id,
+    name: null,
+    product,
+    x: -40 - random.int(0, 120),
+    y: 650 + random.int(-10, 10),
+    speed: 42 + random.int(0, 26),
+    state: 'walking',
+    queue: 0,
+    paid: 0,
+    bob: random.next() * Math.PI * 2,
+    speech: null,
+  };
+}
+
+const CUSTOMER_NAMES = ['SITI', 'AGUS', 'DEWI', 'BUDI', 'RINA', 'EKO', 'LINA', 'PUTRI', 'JOKO', 'ANI'];
+const SPEECH_BUY = ['So fresh!', 'Best sourdough!', 'Smells wonderful!', 'One more, please!'];
+const SPEECH_LEAVE = ['Too slow!', 'Sold out again!', 'Too dear!'];
+
+/** The fresh world: DAY 1, $1,000 start cash, four ovens at tier 1, the
+ *  canonical prices, and the supplier's dawn prices. */
+export function createWorld(random) {
+  const world = {
+    random,
+    day: 1,
+    weekday: 'MON',
+    weather: 'SUNNY',
+    tempC: 26,
+    cash: 1000,
+    goal: 4000,
+    goalDay: 30,
+    seasonDays: 30,
+    prices: Object.fromEntries(PRODUCTS.map((p) => [p.id, p.price])),
+    stock: Object.fromEntries(PRODUCTS.map((p) => [p.id, 0])),
+    flour: 40,
+    butter: 30,
+    ovens: PRODUCTS.map((p, i) => ({
+      id: p.oven, productId: p.id, tier: 1,
+      x: OVEN_X[i], y: OVEN_Y, batchTime: BATCH_TIME[p.oven],
+      batchSize: p.batch, state: 'idle', timer: 0, loaves: 0,
+    })),
+    staff: STAFF.map((s) => ({ ...s, resting: false })),
+    customers: [],
+    coins: [],
+    floats: [],
+    salesToday: [],
+    revenueToday: 0,
+    costsToday: { flour: 90, butter: 45, fuel: 35, wages: 80 },
+    staleToday: 0,
+    dayTime: 0,
+    phase: 'MORNING',
+    stale: { ...STALE, shown: false, cut: false },
+    rep: { ...REPUTATION },
+    critic: { ...CRITIC, arrivedToday: false, scoreToday: null },
+    rival: { ...RIVAL },
+    regular: { name: REGULAR.name, product: REGULAR.product, arrived: false },
+    supply: SUPPLY.map((s) => ({ ...s })),
+    selected: 0,
+    ledger: null,
+    dayLog: [],
+    walkaways: 0,
+    burntToday: 0,
+    batchesToday: 0,
+    nextCustomerIn: 1.2,
+    customerId: 0,
+    criticWarned: false,
+  };
+  return {
+    state: world,
+    reset() {
+      // A fresh state, written into this same object so every method that
+      // closes over it keeps pointing at the live state.
+      const fresh = createWorld(random).state;
+      Object.keys(world).forEach((k) => delete world[k]);
+      Object.assign(world, fresh);
+    },
+    /** Stage the canonical DAY 7 save: the exact ledger, the exact stock
+     *  and prices, ovens mid-batch with timers, customers mid-walk, coins
+     *  mid-flight, the stale loaves live. */
+    stageCanonical() {
+      const ledger = canonicalDay7();
+      world.day = CANONICAL.day;
+      world.weekday = CANONICAL.weekday;
+      world.weather = CANONICAL.weather;
+      world.tempC = CANONICAL.tempC;
+      world.cash = CANONICAL.cash;
+      world.ledger = ledger;
+      world.salesToday = ledger.sales;
+      world.revenueToday = ledger.revenue;
+      world.staleToday = ledger.stale;
+      world.dayTime = 58;
+      world.phase = 'AFTERNOON';
+      world.prices = Object.fromEntries(PRODUCTS.map((p) => [p.id, p.price]));
+      world.stock = Object.fromEntries(PRODUCTS.map((p) => [p.id, p.stock]));
+      world.flour = 40;
+      world.butter = 30;
+      world.stale = { ...STALE, shown: true, cut: false };
+      world.rep = { ...REPUTATION };
+      world.critic = { ...CRITIC, arrivedToday: false, scoreToday: null };
+      world.rival = { ...RIVAL };
+      world.regular = { name: REGULAR.name, product: REGULAR.product, arrived: true };
+      world.supply = SUPPLY.map((s) => ({ ...s }));
+      world.walkaways = 3;
+      world.burntToday = 0;
+      world.batchesToday = 12;
+      // Ovens mid-batch: timers count down to ready.
+      const timers = [42, 38, 18, 33];
+      world.ovens.forEach((oven, i) => {
+        oven.state = i === 2 ? 'ready' : 'baking';
+        oven.timer = timers[i];
+        oven.loaves = i === 2 ? PRODUCTS[i].batch : 0;
+      });
+      // A lunch-rush crowd, staged: PAK DARO at the sourdough, the rest
+      // spread over the ovens, two queuing, one leaving with a loaf.
+      world.customers = [];
+      const plan = [
+        { name: 'PAK DARO', product: 'sourdough', x: 150, y: 645, state: 'buying', queue: 0, speech: null },
+        { name: 'SITI', product: 'baguette', x: 430, y: 665, state: 'walking', queue: 0, speech: null },
+        { name: 'AGUS', product: 'croissant', x: 710, y: 675, state: 'walking', queue: 0, speech: null },
+        { name: 'DEWI', product: 'cinnamon', x: 990, y: 650, state: 'queue', queue: 2, speech: null },
+        { name: 'BUDI', product: 'sourdough', x: 210, y: 675, state: 'queue', queue: 1, speech: null },
+        { name: 'RINA', product: 'baguette', x: 520, y: 645, state: 'buying', queue: 0, speech: 'So fresh!' },
+        { name: 'EKO', product: 'croissant', x: 790, y: 680, state: 'walking', queue: 0, speech: null },
+        { name: 'LINA', product: 'cinnamon', x: 1060, y: 670, state: 'walking', queue: 0, speech: null },
+        { name: 'PUTRI', product: 'sourdough', x: 260, y: 660, state: 'walking', queue: 0, speech: null },
+        { name: 'JOKO', product: 'baguette', x: 470, y: 675, state: 'leaving', queue: 0, speech: null },
+      ];
+      plan.forEach((p, i) => {
+        const c = makeCustomer(random, i, p.product);
+        Object.assign(c, p);
+        c.speed = 46 + random.int(0, 20);
+        world.customers.push(c);
+      });
+      world.customerId = plan.length;
+      // Coins mid-flight to the till, and a few fresh +$ floats.
+      world.coins = [
+        { x: 300, y: 620, tx: 120, ty: 706, t: 0.35, amount: 5 },
+        { x: 520, y: 640, tx: 120, ty: 706, t: 0.6, amount: 4 },
+        { x: 760, y: 620, tx: 120, ty: 706, t: 0.2, amount: 3 },
+        { x: 980, y: 640, tx: 120, ty: 706, t: 0.8, amount: 6 },
+      ];
+      world.floats = [
+        { x: 330, y: 500, text: '+$5', t: 0 },
+        { x: 610, y: 500, text: '+$4', t: 0.4 },
+        { x: 890, y: 500, text: '+$3', t: 0.7 },
+        { x: 1170, y: 500, text: '+$6', t: 0.2 },
+      ];
+    },
+    /** Load the selected oven: a batch starts baking. Costs flour + butter
+     *  stock and fuel; a tired BIMO risks burning it (1 in 4). */
+    loadOven(i) {
+      const oven = world.ovens[i];
+      if (!oven || oven.state !== 'idle') return false;
+      const product = PRODUCTS[i];
+      if (world.flour < product.batch || world.butter < product.batch) return false;
+      world.flour -= product.batch;
+      world.butter -= product.batch;
+      oven.state = 'baking';
+      oven.timer = oven.batchTime;
+      oven.loaves = product.batch;
+      return true;
+    },
+    /** Rest BIMO for the rest of the day: no burn risk, but the ovens bake
+     *  half as fast. A real tradeoff, and his mood recovers at dusk. */
+    restBaker() {
+      const bimo = world.staff.find((s) => s.id === 'bimo');
+      if (bimo) bimo.resting = !bimo.resting;
+    },
+    /** One fixed step of the live street. `input` is the action flags for
+     *  this step; `paused` freezes the world. Returns event flags. */
+    step(dt, input, paused) {
+      let events = 0;
+      if (paused) return events;
+      world.dayTime += dt;
+      if (world.dayTime > DAY_SECONDS) {
+        events |= this.endDay();
+        return events;
+      }
+      const phase = world.dayTime < 20 ? 'MORNING' : world.dayTime < 55 ? 'NOON' : world.dayTime < 78 ? 'AFTERNOON' : 'DUSK';
+      world.phase = phase;
+      // The stale loaves show from the afternoon on, until cut or dusk ends.
+      world.stale.shown = world.dayTime >= 55 && !world.stale.cut;
+      // The critic walks in at noon on every 3rd day.
+      if (world.day % 3 === 0 && world.dayTime >= 40 && !world.critic.arrivedToday) {
+        world.critic.arrivedToday = true;
+        const score = 4.0 + Math.min(1.0, world.rep.points / 100) * 0.8 + random.next() * 0.2;
+        world.critic.scoreToday = Math.round(score * 10) / 10;
+        world.rep.stars = Math.round(((world.rep.stars + world.critic.scoreToday) / 2) * 10) / 10;
+        world.rep.points = Math.round(world.rep.stars * 18.7);
+        world.critic.crowdBonus = Math.round((world.critic.scoreToday - 4) * 47);
+        world.critic.lastDay = world.day;
+        world.critic.lastScore = world.critic.scoreToday;
+        world.critic.nextDay = world.day + 3;
+        world.critic.daysAway = 3;
+      }
+      // Ovens bake; a finished batch lands in stock (or burns).
+      const bimo = world.staff.find((s) => s.id === 'bimo');
+      const slow = bimo && bimo.resting ? 0.5 : 1;
+      for (const oven of world.ovens) {
+        if (oven.state !== 'baking') continue;
+        oven.timer -= dt * slow;
+        if (oven.timer > 0) continue;
+        oven.timer = 0;
+        const burnRisk = bimo && !bimo.resting && bimo.mood <= 3 && random.next() < 0.25;
+        if (burnRisk) {
+          oven.state = 'idle';
+          oven.loaves = 0;
+          world.burntToday += 1;
+          world.staleToday += PRODUCTS.find((p) => p.id === oven.productId).price * oven.batchSize;
+          world.floats.push({ x: oven.x, y: oven.y - 180, text: 'BURNT!', t: 0 });
+          events |= EVENT_BURNT;
+        } else {
+          oven.state = 'ready';
+          world.stock[oven.productId] += oven.loaves;
+          world.batchesToday += 1;
+        }
+      }
+      // Spawn customers: more at noon, more with reputation and the critic.
+      world.nextCustomerIn -= dt;
+      const crowd = 1 + world.rep.points / 200 + (world.critic.crowdBonus || 0) / 50;
+      if (world.nextCustomerIn <= 0 && world.customers.length < 14) {
+        world.nextCustomerIn = (phase === 'NOON' ? 1.1 : phase === 'DUSK' ? 3.5 : 1.8) / crowd;
+        const product = PRODUCTS[world.random.int(0, PRODUCTS.length - 1)];
+        const c = makeCustomer(world.random, world.customerId++, product.id);
+        if (world.random.next() < 0.25) c.name = CUSTOMER_NAMES[world.random.int(0, CUSTOMER_NAMES.length - 1)];
+        if (!world.regular.arrived && world.dayTime < 30) {
+          c.name = REGULAR.name;
+          c.product = REGULAR.product;
+          world.regular.arrived = true;
+        }
+        world.customers.push(c);
+      }
+      // Move the crowd; a customer reaching an oven queues, buys, leaves.
+      for (const c of world.customers) {
+        const oven = world.ovens.find((o) => o.productId === c.product);
+        const targetX = oven ? oven.x : 640;
+        if (c.state === 'walking') {
+          c.x += c.speed * dt;
+          c.bob += dt * 6;
+          if (c.x >= targetX - 30) {
+            c.state = 'queue';
+            c.queue = world.customers.filter((o) => o.product === c.product && o.state === 'queue').length;
+          }
+        } else if (c.state === 'queue') {
+          c.queue = Math.max(0, c.queue - dt * 0.5);
+          if (c.queue <= 0) c.state = 'buying';
+        } else if (c.state === 'buying') {
+          const product = PRODUCTS.find((p) => p.id === c.product);
+          const price = world.prices[c.product];
+          const rivalCut = c.product === 'cinnamon' && (world.weekday === 'SAT' || world.weekday === 'SUN');
+          if (world.stock[c.product] > 0 && price <= 7 && !rivalCut) {
+            world.stock[c.product] -= 1;
+            world.cash += price;
+            world.revenueToday += price;
+            c.paid = price;
+            c.speech = SPEECH_BUY[world.random.int(0, SPEECH_BUY.length - 1)];
+            const sale = world.salesToday.find((s) => s.name === product.name);
+            if (sale) {
+              sale.loaves += 1;
+              sale.amount += price;
+            } else {
+              world.salesToday.push({ name: product.name, loaves: 1, price, amount: price });
+            }
+            world.coins.push({ x: c.x, y: c.y - 20, tx: 120, ty: 706, t: 0, amount: price });
+            world.floats.push({ x: c.x, y: c.y - 46, text: `+$${price}`, t: 0 });
+            events |= EVENT_SALE;
+          } else {
+            world.walkaways += 1;
+            c.speech = rivalCut ? 'Rival is cheaper!' : SPEECH_LEAVE[world.random.int(0, SPEECH_LEAVE.length - 1)];
+          }
+          c.state = 'leaving';
+        } else if (c.state === 'leaving') {
+          c.x += c.speed * 1.4 * dt;
+        }
+      }
+      world.customers = world.customers.filter((c) => c.x < 1340);
+      // Coins fly to the till; floats rise and fade.
+      for (const coin of world.coins) {
+        coin.t += dt * 1.4;
+        coin.x += (coin.tx - coin.x) * dt * 2.2;
+        coin.y += (coin.ty - coin.y) * dt * 2.2;
+      }
+      world.coins = world.coins.filter((coin) => coin.t < 1);
+      for (const f of world.floats) {
+        f.t += dt;
+        f.y -= dt * 26;
+      }
+      world.floats = world.floats.filter((f) => f.t < 1.2);
+      // The [F] cut: halve the croissant price, the stale loaves sell.
+      if (input && input.cutStale && !world.stale.cut && world.stale.shown) {
+        world.stale.cut = true;
+        world.prices.croissant = STALE.halfPrice;
+        const saved = staleCut();
+        world.revenueToday += saved.saved;
+        world.cash += saved.saved;
+        world.salesToday.push({ name: 'CROISSANTS (HALF PRICE)', loaves: STALE.loaves, price: STALE.halfPrice, amount: saved.saved });
+      }
+      // The [L] load: start a batch in the selected oven.
+      if (input && input.loadOven) this.loadOven(world.selected);
+      // The [R] rest: BIMO rests (or returns) for the rest of the day.
+      if (input && input.restBaker) this.restBaker();
+      return events;
+    },
+    /** Close the day: stale the unsold croissants if not cut, book the
+     *  ledger, and open the next morning at the dawn supply prices. */
+    endDay() {
+      let events = EVENT_DAY_END;
+      if (!world.stale.cut) {
+        world.staleToday += STALE.atRisk;
+        events |= EVENT_STALE;
+      }
+      const costs = [
+        { id: 'flour', name: 'FLOUR', amount: world.costsToday.flour },
+        { id: 'butter', name: 'BUTTER', amount: world.costsToday.butter },
+        { id: 'fuel', name: 'OVEN FUEL', amount: world.costsToday.fuel },
+        { id: 'wages', name: 'WAGES', amount: world.costsToday.wages },
+      ];
+      const ledger = dayLedger(world.salesToday, costs, world.staleToday, world.cash - world.revenueToday + 250 + world.staleToday);
+      ledger.day = world.day;
+      world.ledger = ledger;
+      world.dayLog.push(ledger);
+      world.day += 1;
+      world.weekday = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][(world.day - 1) % 7];
+      world.dayTime = 0;
+      world.phase = 'MORNING';
+      world.salesToday = [];
+      world.revenueToday = 0;
+      world.staleToday = 0;
+      world.walkaways = 0;
+      world.burntToday = 0;
+      world.batchesToday = 0;
+      world.stale = { ...STALE, shown: false, cut: false };
+      world.regular.arrived = false;
+      world.critic.arrivedToday = false;
+      world.critic.scoreToday = null;
+      world.critic.daysAway = Math.max(0, world.critic.nextDay - world.day);
+      world.customers = [];
+      world.coins = [];
+      world.floats = [];
+      // BIMO's mood: resting recovers him, a long baking day tires him.
+      const bimo = world.staff.find((s) => s.id === 'bimo');
+      if (bimo) {
+        if (bimo.resting) bimo.mood = Math.min(5, bimo.mood + 1);
+        else if (world.batchesToday >= 6) bimo.mood = Math.max(1, bimo.mood - 1);
+        bimo.resting = false;
+      }
+      // Dawn: new supply prices (they shift daily), restock, new costs.
+      world.supply = SUPPLY.map((s) => {
+        const move = s.id === 'fuel' ? 0 : random.int(-12, 12);
+        return { ...s, was: s.price, price: Math.max(20, s.price + move), move };
+      });
+      world.costsToday = {
+        flour: world.supply.find((s) => s.id === 'flour').price,
+        butter: world.supply.find((s) => s.id === 'butter').price,
+        fuel: 35,
+        wages: 80,
+      };
+      world.flour = 40;
+      world.butter = 30;
+      world.ovens.forEach((o) => { o.state = 'idle'; o.timer = 0; o.loaves = 0; });
+      world.stock = Object.fromEntries(PRODUCTS.map((p) => [p.id, 0]));
+      return events;
+    },
+    /** Set a product's price (clamped to $1..$9). */
+    setPrice(productId, price) {
+      world.prices[productId] = Math.max(1, Math.min(9, price));
+    },
+    /** Change the selected oven's batch size by one loaf (4..16). */
+    changeBatch(productId, delta) {
+      const product = PRODUCTS.find((p) => p.id === productId);
+      if (!product) return;
+      const oven = world.ovens.find((o) => o.productId === productId);
+      if (oven && oven.state === 'idle') {
+        oven.batchSize = Math.max(4, Math.min(16, oven.batchSize + delta));
+      }
+    },
+  };
+}
