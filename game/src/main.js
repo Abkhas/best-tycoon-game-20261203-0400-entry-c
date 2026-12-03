@@ -5,7 +5,7 @@
 // (with &seed=N) stages that scene instead of running the loop, paints it
 // twice and sets window.__shotReady for a screenshot.
 
-import { STEP } from './config.js';
+import { STATIONS, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld, EVENT_DAY_END } from './world.js';
 import {
@@ -30,6 +30,9 @@ const canvas = document.getElementById('game');
 const status = document.getElementById('status');
 const world = createWorld(createRandom(seed));
 const renderer = createRenderer(canvas);
+
+// Debug handle for the maker's own playtest; the game never reads it.
+window.__oven = world;
 
 function runShot(name) {
   const scene = stageShot(name, world);
@@ -86,16 +89,15 @@ function runGame() {
     if (screen === SCREEN_MARKET || screen === SCREEN_OVEN) {
       world.state.selected = input.selectedOven();
       if (batchDelta !== 0) {
-        const product = ['sourdough', 'baguette', 'croissant', 'cinnamon'][world.state.selected];
-        world.changeBatch(product, batchDelta);
+        const oven = world.state.ovens[world.state.selected];
+        if (oven) world.changeBatch(oven.productId, batchDelta);
       }
     }
-    // Clicks: an oven click selects it; a click on the stale banner cuts.
+    // Clicks: a station click selects it; a click on the stale banner cuts.
     for (const click of clicks) {
       if (screen !== SCREEN_MARKET && screen !== SCREEN_OVEN) continue;
-      const ovenXs = [190, 470, 750, 1030];
-      ovenXs.forEach((x, i) => {
-        if (Math.abs(click.x - x) < 120 && click.y > 240 && click.y < 580) {
+      STATIONS.forEach((s, i) => {
+        if (Math.abs(click.x - s.x) < 80 && click.y > s.y - 190 && click.y < s.y + 70) {
           world.state.selected = i;
           input.selectOven(i);
         }

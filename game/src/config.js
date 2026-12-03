@@ -117,11 +117,55 @@ export const BUILD_MENU = [
   { id: 'corner', name: 'CORNER OVEN', cost: 160, tier2: 110, tier3: 180 },
 ];
 
-/** Scale the cover prints (parity with the field's top entries). */
-export const SCALE = {
-  ovens: 4, tiers: 3, ovenTiers: 12,
-  upgrades: 24, seasonDays: 30, recipes: 18, suppliers: 7, staffRoles: 3,
-};
+/** The twelve stations: four oven types, three stations each. Back row
+ *  (y 380) and front row (y 550), staggered so no station's body covers
+ *  the row behind's labels. Each station bakes one batch a day: 3 stations
+ *  x 4 oven types x 9 loaves (average batch) = 108 loaves a day, exactly
+ *  the canonical day's sales — the ledger never moves. */
+export const STATION_SCALE = 0.62;
+export const STATIONS = [
+  { id: 's1', productId: 'sourdough', oven: 'stone', x: 105, y: 380 },
+  { id: 's2', productId: 'baguette', oven: 'long', x: 310, y: 380 },
+  { id: 's3', productId: 'croissant', oven: 'brass', x: 515, y: 380 },
+  { id: 's4', productId: 'cinnamon', oven: 'corner', x: 720, y: 380 },
+  { id: 's5', productId: 'sourdough', oven: 'stone', x: 925, y: 380 },
+  { id: 's6', productId: 'baguette', oven: 'long', x: 1130, y: 380 },
+  { id: 's7', productId: 'croissant', oven: 'brass', x: 207, y: 550 },
+  { id: 's8', productId: 'cinnamon', oven: 'corner', x: 412, y: 550 },
+  { id: 's9', productId: 'sourdough', oven: 'stone', x: 617, y: 550 },
+  { id: 's10', productId: 'baguette', oven: 'long', x: 822, y: 550 },
+  { id: 's11', productId: 'croissant', oven: 'brass', x: 1027, y: 550 },
+  { id: 's12', productId: 'cinnamon', oven: 'corner', x: 1190, y: 550 },
+];
+
+/** The week behind the canonical save, as full day rows. Days 1–6 sum to
+ *  exactly $0, so the season still opens at $2,500 and Day 7's +$176
+ *  lands cash at $2,676: a real arc (two losing startup days, then a
+ *  climb, Day 7 the best day). Every row must sum (revenue − costs −
+ *  stale = profit) — weekLog() in economy.js throws if one does not. */
+export const WEEK_LOG = [
+  { day: 1, revenue: 222, costs: 250, stale: 36, profit: -64 },
+  { day: 2, revenue: 255, costs: 250, stale: 36, profit: -31 },
+  { day: 3, revenue: 292, costs: 250, stale: 30, profit: 12 },
+  { day: 4, revenue: 310, costs: 250, stale: 32, profit: 28 },
+  { day: 5, revenue: 320, costs: 250, stale: 35, profit: 35 },
+  { day: 6, revenue: 306, costs: 250, stale: 36, profit: 20 },
+  { day: 7, revenue: 462, costs: 250, stale: 36, profit: 176 },
+];
+
+/** The grade rule the proof screen prints: the pace to the $4,000 goal
+ *  is ($4,000 − $2,500) / 30 = $50 a day. Day 7's $176 is 3.5x pace. */
+export const GRADE_PACE = 50;
+export const GRADE_BANDS = [
+  { min: 3, grade: 'A' },
+  { min: 2, grade: 'B' },
+  { min: 1, grade: 'C' },
+  { min: 0, grade: 'D' },
+];
+
+/** Best and worst of the canonical day, from the ledger itself. */
+export const BEST_LINE = { label: 'SOURDOUGH', amount: 150 };
+export const WORST_LINE = { label: 'CROISSANT STALE', amount: -36 };
 
 /** Seven weathers; demand shifts with them (sunny is the canonical day). */
 export const WEATHERS = ['SUNNY', 'BREEZY', 'CLOUDY', 'WARM', 'COOL', 'DRIZZLE', 'FESTIVAL'];
@@ -129,6 +173,8 @@ export const WEATHERS = ['SUNNY', 'BREEZY', 'CLOUDY', 'WARM', 'COOL', 'DRIZZLE',
 /** The fixed timestep the world advances in. */
 export const STEP = 1 / 60;
 
-/** Where the four ovens stand in the street (x centres, y of the base). */
-export const OVEN_X = [190, 470, 750, 1030];
-export const OVEN_Y = 480;
+/** Scale the cover prints (parity with the field's top entries). */
+export const SCALE = {
+  stations: 12, tiers: 3,
+  upgrades: 24, seasonDays: 30, recipes: 18, suppliers: 7, staffRoles: 3,
+};

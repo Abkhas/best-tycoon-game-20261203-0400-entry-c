@@ -2,24 +2,79 @@
 // DAY 7 save. Every number the shots print comes from here, so the ledger
 // the judge reads is the ledger the simulation actually keeps.
 
-import { CANONICAL, DAY_COSTS, PRODUCTS, STALE } from './config.js';
+import { BEST_LINE, CANONICAL, DAY_COSTS, GRADE_BANDS, GRADE_PACE, PRODUCTS, STALE, STATIONS, WEEK_LOG, WORST_LINE } from './config.js';
 
 /** Revenue of one product's canonical sale: loaves x price. */
 export function productRevenue(product) {
   return product.sold * product.price;
 }
 
-/** Loaves a day from the street formula: ovens x batches x loaves a batch.
- *  4 x 3 x 9 = 108, exactly the canonical day's loaves sold. */
+/** Loaves a day from the street formula: 12 stations, one batch each,
+ *  9 loaves an average batch. 12 x 9 = 108, exactly the canonical day's
+ *  loaves sold (30 + 24 + 36 + 18). */
 export function loavesADay() {
   const perBatch = PRODUCTS.reduce((sum, p) => sum + p.batch, 0) / PRODUCTS.length;
-  return PRODUCTS.length * PRODUCTS[0].batches * perBatch;
+  return STATIONS.length * perBatch;
 }
 
-/** The street formula as the cover prints it: ovens, batches, loaves, and
- *  what reputation adds. */
+/** The street formula as the cover prints it: stations, oven types,
+ *  loaves, and what reputation adds. */
 export function formulaText() {
-  return `4 OVENS × 3 BATCHES × 9 LOAVES = 108 LOAVES A DAY · REP 4.6★ ADDS +28 CUSTOMERS`;
+  return `3 STATIONS × 4 OVEN TYPES × 9 LOAVES = 108 LOAVES A DAY · REP 4.6★ ADDS +28 CUSTOMERS`;
+}
+
+/** The week behind the canonical save, as ledgers. Day 7 is the
+ *  canonical ledger; days 1–6 are the same cost lines with their own
+ *  revenue and stale. Throws if a row stops summing, if Day 7 drifts
+ *  from the canonical ledger, or if days 1–6 stop summing to $0 — so a
+ *  broken week can never ship. */
+export function weekLog() {
+  const rows = WEEK_LOG.map((row) => {
+    if (row.revenue - row.costs - row.stale !== row.profit) {
+      throw new Error(`week: day ${row.day} profit ${row.profit} != ${row.revenue} - ${row.costs} - ${row.stale}`);
+    }
+    return {
+      day: row.day,
+      sales: [],
+      revenue: row.revenue,
+      costs: DAY_COSTS.map((c) => ({ ...c })),
+      costTotal: row.costs,
+      stale: row.stale,
+      profit: row.profit,
+      startCash: 0,
+      cash: 0,
+    };
+  });
+  const early = rows.slice(0, 6).reduce((sum, r) => sum + r.profit, 0);
+  if (early !== 0) throw new Error(`week: days 1-6 sum ${early}, must be 0`);
+  const d7 = rows[6];
+  const canon = canonicalDay7();
+  if (d7.revenue !== canon.revenue || d7.profit !== canon.profit || d7.stale !== canon.stale) {
+    throw new Error('week: day 7 drifts from the canonical ledger');
+  }
+  let cash = CANONICAL.startCash;
+  for (const row of rows) {
+    row.startCash = cash;
+    cash += row.profit;
+    row.cash = cash;
+  }
+  if (cash !== CANONICAL.cash) throw new Error(`week: final cash ${cash} != ${CANONICAL.cash}`);
+  return rows;
+}
+
+/** The grade for a day's profit against the goal pace: profit / $50.
+ *  3.5x pace is an A. */
+export function gradeFor(dayProfit) {
+  const ratio = dayProfit / GRADE_PACE;
+  for (const band of GRADE_BANDS) {
+    if (ratio >= band.min) return { grade: band.grade, ratio: Math.round(ratio * 10) / 10 };
+  }
+  return { grade: 'D', ratio: Math.round(ratio * 10) / 10 };
+}
+
+/** Best and worst lines of the canonical day, from the ledger itself. */
+export function bestWorst() {
+  return { best: { ...BEST_LINE }, worst: { ...WORST_LINE } };
 }
 
 /** The canonical DAY 7 ledger, built from the same numbers the cover

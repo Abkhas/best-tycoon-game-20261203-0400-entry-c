@@ -6,6 +6,12 @@
 // trees into the output directory and writes dossier.json there with the
 // vendored make.fun library, so the judge can read the entry.
 //
+// The deepen (12 stations, profit-by-day chart + grade, title showcase)
+// lives in game/src/; this file's job is only to hand the two trees in
+// whole. The screenshots tree is REQUIRED: the gate refuses an entry
+// without screenshots, so a missing tree fails here, loudly, instead of
+// writing a dossier the gate would refuse.
+//
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //
 // Outside the grader's container MAKEFUN_OUTPUT_DIR stands in for /output.
@@ -25,10 +31,20 @@ function copyTree(name) {
   cpSync(from, join(outDir, name), { recursive: true });
 }
 
+/** Copy a tree that must be there; fail loudly when it is missing. */
+function copyRequiredTree(name) {
+  const from = join(root, name);
+  if (!existsSync(from)) {
+    console.error(`main.ts: required tree missing: ${name}/`);
+    process.exit(1);
+  }
+  cpSync(from, join(outDir, name), { recursive: true });
+}
+
 mkdirSync(outDir, { recursive: true });
 copyTree('game');
 mkdirSync(join(outDir, 'screenshots'), { recursive: true });
-copyTree('screenshots');
+copyRequiredTree('screenshots');
 
 // The scorer's caps. text_max_bytes is the only one that shapes the
 // dossier's bytes; the rest refuse an entry the scorer would refuse —

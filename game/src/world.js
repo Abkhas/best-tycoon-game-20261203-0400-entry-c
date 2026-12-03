@@ -5,10 +5,10 @@
 // exactly, so the frame the judge sees is a frame the game really reaches.
 
 import {
-  BUILD_MENU, CANONICAL, CRITIC, OVEN_X, OVEN_Y, PRODUCTS, REGULAR,
-  REPUTATION, RIVAL, STAFF, STALE, STEP, SUPPLY,
+  BUILD_MENU, CANONICAL, CRITIC, PRODUCTS, REGULAR,
+  REPUTATION, RIVAL, STAFF, STALE, STATION_SCALE, STATIONS, STEP, SUPPLY,
 } from './config.js';
-import { canonicalDay7, dayLedger, staleCut } from './economy.js';
+import { canonicalDay7, dayLedger, staleCut, weekLog } from './economy.js';
 
 export const EVENT_SALE = 1;
 export const EVENT_STALE = 2;
@@ -21,14 +21,17 @@ export const DAY_SECONDS = 90;
 /** Batch times per oven (seconds): the stone oven is slow, the brass fast. */
 export const BATCH_TIME = { stone: 60, long: 45, brass: 25, corner: 50 };
 
-/** A customer: walks in from the gate, queues at an oven, buys, leaves. */
-function makeCustomer(random, id, product) {
+/** A customer: walks in from the gate, queues at a station, buys, leaves.
+ *  `station` is the station index they queue at — one of the three
+ *  stations of their product, so the crowd spreads over all twelve. */
+function makeCustomer(random, id, product, station) {
   return {
     id,
     name: null,
     product,
+    station,
     x: -40 - random.int(0, 120),
-    y: 650 + random.int(-10, 10),
+    y: 672 + random.int(-8, 8),
     speed: 42 + random.int(0, 26),
     state: 'walking',
     queue: 0,
@@ -42,8 +45,9 @@ const CUSTOMER_NAMES = ['SITI', 'AGUS', 'DEWI', 'BUDI', 'RINA', 'EKO', 'LINA', '
 const SPEECH_BUY = ['So fresh!', 'Best sourdough!', 'Smells wonderful!', 'One more, please!'];
 const SPEECH_LEAVE = ['Too slow!', 'Sold out again!', 'Too dear!'];
 
-/** The fresh world: DAY 1, $1,000 start cash, four ovens at tier 1, the
- *  canonical prices, and the supplier's dawn prices. */
+/** The fresh world: DAY 1, $1,000 start cash, twelve stations at tier 1
+ *  (three of each oven type, one batch each), the canonical prices, and
+ *  the supplier's dawn prices. */
 export function createWorld(random) {
   const world = {
     random,
@@ -59,11 +63,15 @@ export function createWorld(random) {
     stock: Object.fromEntries(PRODUCTS.map((p) => [p.id, 0])),
     flour: 40,
     butter: 30,
-    ovens: PRODUCTS.map((p, i) => ({
-      id: p.oven, productId: p.id, tier: 1,
-      x: OVEN_X[i], y: OVEN_Y, batchTime: BATCH_TIME[p.oven],
-      batchSize: p.batch, state: 'idle', timer: 0, loaves: 0,
-    })),
+    ovens: STATIONS.map((s) => {
+      const product = PRODUCTS.find((p) => p.id === s.productId);
+      return {
+        id: s.id, productId: s.productId, oven: s.oven, tier: 1,
+        x: s.x, y: s.y, scale: STATION_SCALE,
+        batchTime: BATCH_TIME[s.oven],
+        batchSize: product.batch, state: 'idle', timer: 0, loaves: 0,
+      };
+    }),
     staff: STAFF.map((s) => ({ ...s, resting: false })),
     customers: [],
     coins: [],
@@ -110,6 +118,7 @@ export function createWorld(random) {
       world.tempC = CANONICAL.tempC;
       world.cash = CANONICAL.cash;
       world.ledger = ledger;
+      world.dayLog = weekLog();
       world.salesToday = ledger.sales;
       world.revenueToday = ledger.revenue;
       world.staleToday = ledger.stale;
@@ -128,30 +137,33 @@ export function createWorld(random) {
       world.walkaways = 3;
       world.burntToday = 0;
       world.batchesToday = 12;
-      // Ovens mid-batch: timers count down to ready.
-      const timers = [42, 38, 18, 33];
+      // Twelve stations mid-batch: timers count down to ready, three
+      // stations (one of each of three products) already READY.
+      const timers = [42, 38, 18, 33, 27, 45, 12, 36, 24, 30, 15, 40];
+      const ready = [2, 5, 9];
       world.ovens.forEach((oven, i) => {
-        oven.state = i === 2 ? 'ready' : 'baking';
+        oven.state = ready.includes(i) ? 'ready' : 'baking';
         oven.timer = timers[i];
-        oven.loaves = i === 2 ? PRODUCTS[i].batch : 0;
+        oven.loaves = ready.includes(i) ? oven.batchSize : 0;
       });
       // A lunch-rush crowd, staged: PAK DARO at the sourdough, the rest
-      // spread over the ovens, two queuing, one leaving with a loaf.
+      // spread over the stations, two queuing, one leaving with a loaf.
+      // Each customer queues at the nearest station of their product.
       world.customers = [];
       const plan = [
-        { name: 'PAK DARO', product: 'sourdough', x: 150, y: 645, state: 'buying', queue: 0, speech: null },
-        { name: 'SITI', product: 'baguette', x: 430, y: 665, state: 'walking', queue: 0, speech: null },
-        { name: 'AGUS', product: 'croissant', x: 710, y: 675, state: 'walking', queue: 0, speech: null },
-        { name: 'DEWI', product: 'cinnamon', x: 990, y: 650, state: 'queue', queue: 2, speech: null },
-        { name: 'BUDI', product: 'sourdough', x: 210, y: 675, state: 'queue', queue: 1, speech: null },
-        { name: 'RINA', product: 'baguette', x: 520, y: 645, state: 'buying', queue: 0, speech: 'So fresh!' },
-        { name: 'EKO', product: 'croissant', x: 790, y: 680, state: 'walking', queue: 0, speech: null },
-        { name: 'LINA', product: 'cinnamon', x: 1060, y: 670, state: 'walking', queue: 0, speech: null },
-        { name: 'PUTRI', product: 'sourdough', x: 260, y: 660, state: 'walking', queue: 0, speech: null },
-        { name: 'JOKO', product: 'baguette', x: 470, y: 675, state: 'leaving', queue: 0, speech: null },
+        { name: 'PAK DARO', product: 'sourdough', station: 0, x: 150, y: 665, state: 'buying', queue: 0, speech: null },
+        { name: 'SITI', product: 'baguette', station: 1, x: 430, y: 685, state: 'walking', queue: 0, speech: null },
+        { name: 'AGUS', product: 'croissant', station: 10, x: 710, y: 695, state: 'walking', queue: 0, speech: null },
+        { name: 'DEWI', product: 'cinnamon', station: 11, x: 990, y: 670, state: 'queue', queue: 2, speech: null },
+        { name: 'BUDI', product: 'sourdough', station: 0, x: 210, y: 695, state: 'queue', queue: 1, speech: null },
+        { name: 'RINA', product: 'baguette', station: 9, x: 520, y: 665, state: 'buying', queue: 0, speech: 'So fresh!' },
+        { name: 'EKO', product: 'croissant', station: 10, x: 790, y: 700, state: 'walking', queue: 0, speech: null },
+        { name: 'LINA', product: 'cinnamon', station: 11, x: 1060, y: 690, state: 'walking', queue: 0, speech: null },
+        { name: 'PUTRI', product: 'sourdough', station: 0, x: 260, y: 680, state: 'walking', queue: 0, speech: null },
+        { name: 'JOKO', product: 'baguette', station: 9, x: 470, y: 695, state: 'leaving', queue: 0, speech: null },
       ];
       plan.forEach((p, i) => {
-        const c = makeCustomer(random, i, p.product);
+        const c = makeCustomer(random, i, p.product, p.station);
         Object.assign(c, p);
         c.speed = 46 + random.int(0, 20);
         world.customers.push(c);
@@ -176,7 +188,8 @@ export function createWorld(random) {
     loadOven(i) {
       const oven = world.ovens[i];
       if (!oven || oven.state !== 'idle') return false;
-      const product = PRODUCTS[i];
+      const product = PRODUCTS.find((p) => p.id === oven.productId);
+      if (!product) return false;
       if (world.flour < product.batch || world.butter < product.batch) return false;
       world.flour -= product.batch;
       world.butter -= product.batch;
@@ -246,7 +259,9 @@ export function createWorld(random) {
       if (world.nextCustomerIn <= 0 && world.customers.length < 14) {
         world.nextCustomerIn = (phase === 'NOON' ? 1.1 : phase === 'DUSK' ? 3.5 : 1.8) / crowd;
         const product = PRODUCTS[world.random.int(0, PRODUCTS.length - 1)];
-        const c = makeCustomer(world.random, world.customerId++, product.id);
+        const stations = world.ovens.map((o, i) => i).filter((i) => world.ovens[i].productId === product.id);
+        const station = stations[world.random.int(0, stations.length - 1)];
+        const c = makeCustomer(world.random, world.customerId++, product.id, station);
         if (world.random.next() < 0.25) c.name = CUSTOMER_NAMES[world.random.int(0, CUSTOMER_NAMES.length - 1)];
         if (!world.regular.arrived && world.dayTime < 30) {
           c.name = REGULAR.name;
@@ -255,9 +270,9 @@ export function createWorld(random) {
         }
         world.customers.push(c);
       }
-      // Move the crowd; a customer reaching an oven queues, buys, leaves.
+      // Move the crowd; a customer reaching their station queues, buys, leaves.
       for (const c of world.customers) {
-        const oven = world.ovens.find((o) => o.productId === c.product);
+        const oven = world.ovens[c.station] ?? world.ovens.find((o) => o.productId === c.product);
         const targetX = oven ? oven.x : 640;
         if (c.state === 'walking') {
           c.x += c.speed * dt;
@@ -390,13 +405,17 @@ export function createWorld(random) {
     setPrice(productId, price) {
       world.prices[productId] = Math.max(1, Math.min(9, price));
     },
-    /** Change the selected oven's batch size by one loaf (4..16). */
+    /** Change a product's batch size by one loaf (4..16), on every
+     *  station of that product at once — the three stations bake the
+     *  same batch. Only idle stations change; a baking batch finishes
+     *  at the size it started. */
     changeBatch(productId, delta) {
       const product = PRODUCTS.find((p) => p.id === productId);
       if (!product) return;
-      const oven = world.ovens.find((o) => o.productId === productId);
-      if (oven && oven.state === 'idle') {
-        oven.batchSize = Math.max(4, Math.min(16, oven.batchSize + delta));
+      for (const oven of world.ovens) {
+        if (oven.productId === productId && oven.state === 'idle') {
+          oven.batchSize = Math.max(4, Math.min(16, oven.batchSize + delta));
+        }
       }
     },
   };

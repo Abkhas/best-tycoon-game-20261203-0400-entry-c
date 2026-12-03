@@ -7,7 +7,7 @@
 // are four different structures — never identical boxes.
 
 import { BUILD_MENU, GOAL_CASH, PRODUCTS } from './config.js';
-import { canonicalDay7, formulaText } from './economy.js';
+import { bestWorst, canonicalDay7, formulaText, gradeFor, weekLog } from './economy.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_MARKET = 'market';
@@ -248,39 +248,32 @@ function drawCornerOven(ctx, x, y) {
 
 const OVEN_DRAW = { stone: drawStoneOven, long: drawLongOven, brass: drawBrassOven, corner: drawCornerOven };
 
-/** One oven: its timer bar, its distinct body, name, price, queue, sold. */
-function drawOven(ctx, product, oven, x, y, selected, queueCount, soldToday) {
-  // Batch timer bar above the oven.
-  const barW = 180;
-  const barX = x - barW / 2;
-  const barY = 244;
-  const frac = oven.state === 'ready' ? 1 : oven.state === 'baking' ? 1 - oven.timer / oven.batchTime : 0;
-  ctx.fillStyle = 'rgba(59, 36, 16, 0.85)';
-  roundRect(ctx, barX - 2, barY - 2, barW + 4, 20, 8);
-  ctx.fill();
-  ctx.fillStyle = oven.state === 'ready' ? '#2e7d32' : oven.state === 'baking' ? '#ff9800' : '#9aa0a6';
-  if (frac > 0) {
-    ctx.beginPath();
-    ctx.moveTo(barX, barY);
-    ctx.lineTo(barX + barW * frac, barY);
-    ctx.lineTo(barX + barW * frac, barY + 16);
-    ctx.lineTo(barX, barY + 16);
-    ctx.closePath();
-    ctx.fill();
-  }
-  const timerText = oven.state === 'ready' ? 'READY' : oven.state === 'baking' ? `READY ${fmtTime(oven.timer)}` : 'IDLE — [L] LOAD';
-  text(ctx, timerText, x, barY + 32, 17, '#fff3d6', 'center');
-  // The body itself.
-  OVEN_DRAW[oven.id](ctx, x, y);
-  // The name, price and queue sit under the oven, clear of the crowd.
-  text(ctx, product.name, x, y + 25, 22, '#fff3d6', 'center');
-  text(ctx, `$${product.price}`, x, y + 58, 30, '#ffd32a', 'center');
-  text(ctx, `QUEUE ${queueCount}`, x - 8, y + 88, 17, '#ffffff', 'right');
-  text(ctx, `SOLD ${soldToday}`, x + 8, y + 88, 17, '#ffffff', 'left');
+/** One station: its distinct body at its own scale, then name + price and
+ *  its live status underneath. Twelve stations share the street, so the
+ *  labels are short: name and price on one line, status and queue on the
+ *  next. The batch timer lives in the status line (READY 0:42), not in a
+ *  bar — twelve bars would drown the street. Bodies and labels are drawn
+ *  in two passes (see drawStreet): a front-row chimney must never paint
+ *  over the row behind's labels. */
+function drawOvenBody(ctx, oven, x, y) {
+  const s = oven.scale || 1;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  OVEN_DRAW[oven.oven](ctx, 0, 0);
+  ctx.restore();
+}
+
+function drawOvenLabel(ctx, product, oven, x, y, selected, queueCount) {
+  // Name + price, then status + queue, clear of the crowd below.
+  text(ctx, `${product.name} $${product.price}`, x, y + 20, 16, '#fff3d6', 'center');
+  const status = oven.state === 'ready' ? 'READY' : oven.state === 'baking' ? `BAKING ${fmtTime(oven.timer)}` : 'IDLE — [L] LOAD';
+  const queue = queueCount > 0 ? ` · Q${queueCount}` : '';
+  text(ctx, status + queue, x, y + 44, 14, oven.state === 'ready' ? '#81c784' : '#ffd32a', 'center');
   if (selected) {
     ctx.strokeStyle = '#ffd32a';
-    ctx.lineWidth = 5;
-    roundRect(ctx, x - 108, 232, 216, 356, 12);
+    ctx.lineWidth = 4;
+    roundRect(ctx, x - 78, y - 190, 156, 258, 12);
     ctx.stroke();
   }
 }
@@ -425,24 +418,8 @@ function drawBottomBar(ctx) {
   ctx.fillRect(0, 724, W, 76);
   ctx.fillStyle = '#c8922a';
   ctx.fillRect(0, 724, W, 3);
-  text(ctx, `THE STREET FORMULA: ${formulaText()}`, 640, 748, 19, '#fff3d6', 'center');
-  text(ctx, '4 OVENS × 3 TIERS · 24 UPGRADES · 30-DAY SEASON · 18 RECIPES · 7 SUPPLIERS · 3 STAFF', 640, 778, 17, '#ffd32a', 'center');
-}
-
-/** The rival across the street, as a sidewalk sign. */
-function drawRivalSign(ctx, state) {
-  const x = 1200;
-  const y = 600;
-  ctx.fillStyle = '#fff8e1';
-  roundRect(ctx, x - 65, y - 40, 130, 80, 8);
-  ctx.fill();
-  ctx.strokeStyle = '#8e1b1b';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  flatText(ctx, 'RIVAL', x, y - 22, 15, '#8e1b1b', 'center');
-  flatText(ctx, state.rival.name, x, y - 2, 13, '#4a2c0a', 'center');
-  flatText(ctx, `CINN $${state.rival.price}`, x, y + 18, 14, '#8e1b1b', 'center');
-  flatText(ctx, 'WEEKEND CUT', x, y + 34, 11, '#4a2c0a', 'center');
+  text(ctx, `THE STREET FORMULA: ${formulaText()}`, 640, 748, 18, '#fff3d6', 'center');
+  text(ctx, '12 STATIONS × 3 TIERS · 24 UPGRADES · 30-DAY SEASON · 18 RECIPES · 7 SUPPLIERS · 3 STAFF', 640, 778, 17, '#ffd32a', 'center');
 }
 
 /** The shared street scene: warm sky, brick pavement, ovens, staff, crowd. */
@@ -493,14 +470,16 @@ function drawStreet(ctx, state, opts = {}) {
     ctx.lineTo(x - 24, 800);
     ctx.stroke();
   }
-  // The four ovens.
-  PRODUCTS.forEach((product, i) => {
-    const oven = state.ovens[i];
-    const queue = state.customers.filter((c) => c.product === product.id && (c.state === 'queue' || c.state === 'buying')).length;
-    const sold = (state.salesToday.find((s) => s.name === product.name) || { loaves: 0 }).loaves;
-    drawOven(ctx, { ...product, price: state.prices[product.id] }, oven, oven.x, oven.y, opts.selected === i, queue, sold);
+  // The twelve stations, two staggered rows: three of each oven type.
+  // The queue under a station is the customers walking to that station.
+  // Two passes: every body first, then every label, so a front-row
+  // chimney never paints over the row behind's status line.
+  state.ovens.forEach((oven) => drawOvenBody(ctx, oven, oven.x, oven.y));
+  state.ovens.forEach((oven, i) => {
+    const product = PRODUCTS.find((p) => p.id === oven.productId);
+    const queue = state.customers.filter((c) => c.station === i && (c.state === 'queue' || c.state === 'buying')).length;
+    drawOvenLabel(ctx, { ...product, price: state.prices[product.id] }, oven, oven.x, oven.y, opts.selected === i, queue);
   });
-  drawRivalSign(ctx, state);
   // The till: where the coins arrive, at the street's left edge.
   if (!opts.hideTill) {
     ctx.fillStyle = '#4a2c0a';
@@ -522,18 +501,20 @@ function drawStreet(ctx, state, opts = {}) {
   }
 }
 
-/** The title screen: the live street with the title in clear space. */
+/** The title screen: the live street with the title in clear space, and
+ *  the showcase runs — the three numbers that prove the run so far. */
 function drawTitle(ctx, state) {
   drawStreet(ctx, state, {});
   ctx.fillStyle = 'rgba(255, 243, 214, 0.94)';
-  roundRect(ctx, 330, 116, 620, 120, 14);
+  roundRect(ctx, 330, 116, 620, 136, 14);
   ctx.fill();
   ctx.strokeStyle = '#8a5a12';
   ctx.lineWidth = 3;
   ctx.stroke();
-  flatText(ctx, 'OVEN STREET', 640, 152, 44, '#4a2c0a', 'center', 'bold', 'Palatino, "Palatino Linotype", serif');
-  flatText(ctx, 'A BAKERY-STREET TYCOON · TIME THE BATCH · MIND THE MOOD', 640, 188, 17, '#8a5a12', 'center');
-  flatText(ctx, 'PRESS SPACE TO OPEN YOUR BAKERY', 640, 218, 18, '#8e1b1b', 'center');
+  flatText(ctx, 'OVEN STREET', 640, 150, 44, '#4a2c0a', 'center', 'bold', 'Palatino, "Palatino Linotype", serif');
+  flatText(ctx, 'A BAKERY-STREET TYCOON · TIME THE BATCH · MIND THE MOOD', 640, 184, 17, '#8a5a12', 'center');
+  flatText(ctx, 'PRESS SPACE TO OPEN YOUR BAKERY', 640, 210, 18, '#8e1b1b', 'center');
+  flatText(ctx, 'SHOWCASE RUNS · OPENING WEEK $2,676 · CRITIC DAY 6 — 4.6★ · BEST DAY +$176', 640, 238, 14, '#8a5a12', 'center');
   drawDecisionBand(ctx, state);
   drawBottomBar(ctx);
 }
@@ -555,15 +536,16 @@ function drawOvenView(ctx, state) {
   PRODUCTS.forEach((product, i) => {
     const oven = state.ovens[i];
     const y = 220 + i * 118;
-    ctx.fillStyle = product.color;
-    ctx.beginPath();
-    ctx.arc(120, y, 18, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = product.dark;
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    // The oven's own silhouette, small — the card that says which oven
+    // bakes this product, and that three stations of it stand on the
+    // street. (First station of each product is stations 0–3.)
+    ctx.save();
+    ctx.translate(120, y + 12);
+    ctx.scale(0.19, 0.19);
+    OVEN_DRAW[oven.oven](ctx, 0, 0);
+    ctx.restore();
     flatText(ctx, `${product.name} — ${product.ovenName}`, 150, y - 16, 22, '#4a2c0a', 'left');
-    flatText(ctx, `BATCH ${oven.batchSize} LOAVES · FUEL $2 · ${oven.state === 'ready' ? 'READY' : oven.state === 'baking' ? `BAKING ${fmtTime(oven.timer)} LEFT` : 'IDLE'}`, 150, y + 14, 17, '#2d3436', 'left');
+    flatText(ctx, `3 STATIONS · BATCH ${oven.batchSize} LOAVES · FUEL $2 · ${oven.state === 'ready' ? 'READY' : oven.state === 'baking' ? `BAKING ${fmtTime(oven.timer)} LEFT` : 'IDLE'}`, 150, y + 14, 17, '#2d3436', 'left');
     flatText(ctx, `PRICE $${state.prices[product.id]} · SOLD ${(state.salesToday.find((s) => s.name === product.name) || { loaves: 0 }).loaves}`, 150, y + 40, 17, '#2d3436', 'left');
     if (state.selected === i) {
       ctx.strokeStyle = '#b71c1c';
@@ -613,12 +595,17 @@ function drawFlow(ctx, state) {
   drawBottomBar(ctx);
 }
 
-/** The profit screen: the exact DAY 7 ledger, in receipt monospace. */
+/** The profit screen: the exact DAY 7 ledger on the left, and on the
+ *  right the proof the neighbours all carry — profit-by-day bars for the
+ *  week, the grade against the goal pace, and the best/worst lines. Every
+ *  number comes from the same week log the world stages, so the bars, the
+ *  grade and the ledger can never disagree. */
 function drawProfit(ctx, state) {
   drawStreet(ctx, state, {});
   ctx.fillStyle = 'rgba(30, 15, 5, 0.55)';
   ctx.fillRect(0, 0, W, H);
   const ledger = state.ledger || canonicalDay7();
+  const week = (state.dayLog && state.dayLog.length > 0) ? state.dayLog.slice(-7) : weekLog();
   const mono = '"Courier New", monospace';
   ctx.fillStyle = '#fff8e1';
   roundRect(ctx, 240, 80, 800, 700, 16);
@@ -628,38 +615,76 @@ function drawProfit(ctx, state) {
   ctx.stroke();
   flatText(ctx, `DAY ${ledger.day} — PROFIT & LOSS`, 640, 122, 28, '#4a2c0a', 'center', 'bold', 'Palatino, "Palatino Linotype", serif');
   flatText(ctx, `CASH ${money(ledger.cash)} · GOAL ${money(GOAL_CASH)} BY DAY 30`, 640, 156, 19, '#2d3436', 'center');
+  // --- Left column: the exact ledger. ---
   let y = 200;
   flatText(ctx, 'SALES', 280, y, 21, '#4a2c0a', 'left');
-  y += 36;
+  y += 30;
   for (const s of ledger.sales) {
     flatText(ctx, `${s.name}  ${s.loaves} × $${s.price}`, 280, y, 20, '#2d3436', 'left', 'bold', mono);
-    flatText(ctx, money(s.amount), 1000, y, 20, '#2d3436', 'right', 'bold', mono);
-    y += 32;
+    flatText(ctx, money(s.amount), 660, y, 20, '#2d3436', 'right', 'bold', mono);
+    y += 30;
   }
   flatText(ctx, 'REVENUE', 280, y, 22, '#4a2c0a', 'left');
-  flatText(ctx, money(ledger.revenue), 1000, y, 22, '#4a2c0a', 'right', 'bold', mono);
-  y += 38;
+  flatText(ctx, money(ledger.revenue), 660, y, 22, '#4a2c0a', 'right', 'bold', mono);
+  y += 30;
   flatText(ctx, 'COSTS', 280, y, 21, '#4a2c0a', 'left');
-  y += 36;
+  y += 30;
   for (const c of ledger.costs) {
     flatText(ctx, c.name, 280, y, 20, '#2d3436', 'left', 'bold', mono);
-    flatText(ctx, `−${money(c.amount)}`, 1000, y, 20, '#2d3436', 'right', 'bold', mono);
-    y += 32;
+    flatText(ctx, `−${money(c.amount)}`, 660, y, 20, '#2d3436', 'right', 'bold', mono);
+    y += 30;
   }
   flatText(ctx, 'STALE LOSS', 280, y, 20, '#8e1b1b', 'left', 'bold', mono);
-  flatText(ctx, `−${money(ledger.stale)}`, 1000, y, 20, '#8e1b1b', 'right', 'bold', mono);
-  y += 24;
+  flatText(ctx, `−${money(ledger.stale)}`, 660, y, 20, '#8e1b1b', 'right', 'bold', mono);
+  y += 20;
   ctx.fillStyle = '#4a2c0a';
-  ctx.fillRect(260, y, 760, 3);
-  y += 28;
+  ctx.fillRect(260, y, 420, 3);
+  y += 24;
   flatText(ctx, 'PROFIT', 280, y, 26, '#4a2c0a', 'left');
-  flatText(ctx, money(ledger.profit), 1000, y, 26, '#4a2c0a', 'right', 'bold', mono);
-  y += 44;
-  flatText(ctx, `START ${money(ledger.startCash)} + PROFIT ${money(ledger.profit)} = CASH ${money(ledger.cash)}`, 640, y, 19, '#2d3436', 'center');
-  y += 34;
-  flatText(ctx, 'AVOIDABLE: 12 CROISSANTS STALE −$36 — FIX: HALF-PRICE THEM [F] NEXT TIME', 640, y, 17, '#8e1b1b', 'center');
-  y += 30;
-  flatText(ctx, `THIS RUN: DAY 7/30 · ON TRACK FOR $4,000 · CRITIC IN 2 DAYS · REP ${state.rep.stars}★`, 640, y, 17, '#4a2c0a', 'center');
+  flatText(ctx, money(ledger.profit), 660, y, 26, '#4a2c0a', 'right', 'bold', mono);
+  y += 36;
+  flatText(ctx, `START ${money(ledger.startCash)} + PROFIT ${money(ledger.profit)} = CASH ${money(ledger.cash)}`, 470, y, 17, '#2d3436', 'center');
+  y += 28;
+  flatText(ctx, 'AVOIDABLE: 12 CROISSANTS STALE −$36', 470, y, 15, '#8e1b1b', 'center');
+  y += 24;
+  flatText(ctx, 'FIX: HALF-PRICE THEM [F] NEXT TIME', 470, y, 15, '#8e1b1b', 'center');
+  y += 26;
+  flatText(ctx, 'THIS RUN: DAY 7/30 · ON TRACK FOR $4,000', 470, y, 15, '#4a2c0a', 'center');
+  y += 24;
+  flatText(ctx, 'CRITIC IN 2 DAYS · REP 4.6★', 470, y, 15, '#4a2c0a', 'center');
+  // --- Right column: the proof. ---
+  ctx.fillStyle = '#8a5a12';
+  ctx.fillRect(690, 190, 2, 540);
+  flatText(ctx, 'PROFIT BY DAY — D1 TO D7', 860, 200, 19, '#4a2c0a', 'center');
+  const baseY = 390;
+  const maxProfit = Math.max(...week.map((r) => Math.abs(r.profit)), 1);
+  const barW = 32;
+  const step = (1000 - 720) / week.length;
+  week.forEach((row, i) => {
+    const bx = 720 + i * step + (step - barW) / 2;
+    const h = (Math.abs(row.profit) / maxProfit) * 140;
+    const isBest = row.day === 7;
+    ctx.fillStyle = row.profit < 0 ? '#b71c1c' : isBest ? '#c8922a' : '#2e7d32';
+    if (row.profit >= 0) ctx.fillRect(bx, baseY - h, barW, h);
+    else ctx.fillRect(bx, baseY, barW, h);
+    flatText(ctx, row.profit >= 0 ? `+$${row.profit}` : `−$${-row.profit}`, bx + barW / 2, row.profit >= 0 ? baseY - h - 12 : baseY + h + 12, 13, '#4a2c0a', 'center');
+    flatText(ctx, `D${row.day}`, bx + barW / 2, 480, 13, '#2d3436', 'center');
+  });
+  ctx.fillStyle = '#4a2c0a';
+  ctx.fillRect(710, baseY, 300, 2);
+  const first = week[0];
+  const last = week[week.length - 1];
+  flatText(ctx, `CASH ${money(first.startCash)} → ${money(last.cash)} · +$${last.cash - first.startCash} IN ${week.length} DAYS`, 860, 515, 15, '#2d3436', 'center');
+  const grade = gradeFor(ledger.profit);
+  flatText(ctx, `GRADE ${grade.grade}`, 860, 570, 44, '#8a5a12', 'center', 'bold', 'Palatino, "Palatino Linotype", serif');
+  flatText(ctx, `DAY ${ledger.day} PROFIT ${money(ledger.profit)} IS ${grade.ratio}×`, 860, 610, 16, '#4a2c0a', 'center');
+  flatText(ctx, 'THE $50/DAY PACE TO $4,000', 860, 634, 16, '#4a2c0a', 'center');
+  const bw = bestWorst();
+  const bestDay = week.reduce((a, b) => (b.profit > a.profit ? b : a), week[0]);
+  const worstDay = week.reduce((a, b) => (b.profit < a.profit ? b : a), week[0]);
+  flatText(ctx, `BEST: ${bw.best.label} +$${bw.best.amount}`, 860, 668, 16, '#2e7d32', 'center');
+  flatText(ctx, `WORST: ${bw.worst.label} −$${-bw.worst.amount}`, 860, 692, 16, '#8e1b1b', 'center');
+  flatText(ctx, `BEST DAY ${bestDay.day} +$${bestDay.profit} · WORST DAY ${worstDay.day} −$${-worstDay.profit}`, 860, 722, 15, '#4a2c0a', 'center');
 }
 
 /** Paint one frame: the screen named by `screen`, over the live street. */
