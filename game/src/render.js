@@ -19,6 +19,13 @@ export const SCREEN_PAUSED = 'paused';
 const W = 1280;
 const H = 800;
 
+/** The display stacks: a warm serif for titles, a heavy sans for numbers,
+ *  a clean mono for the ledger. Noto Sans/Serif Display Black (900) is
+ *  installed on this machine, so the big numbers land with real weight. */
+const DISPLAY = '"Noto Serif Display", "Palatino Linotype", Palatino, serif';
+const SANS = '"Noto Sans Display", "Trebuchet MS", sans-serif';
+const MONO = '"Noto Sans Mono", "Courier New", monospace';
+
 /** Rounded-rectangle path. */
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -31,7 +38,7 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 /** Text with a dark outline, so it reads at sheet scale. */
-function text(ctx, str, x, y, size, color, align = 'left', weight = 'bold', font = '"Trebuchet MS", sans-serif') {
+function text(ctx, str, x, y, size, color, align = 'left', weight = '900', font = SANS) {
   ctx.font = `${weight} ${size}px ${font}`;
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
@@ -43,7 +50,7 @@ function text(ctx, str, x, y, size, color, align = 'left', weight = 'bold', font
 }
 
 /** Plain text without an outline (for panels with a light background). */
-function flatText(ctx, str, x, y, size, color, align = 'left', weight = 'bold', font = '"Trebuchet MS", sans-serif') {
+function flatText(ctx, str, x, y, size, color, align = 'left', weight = '900', font = SANS) {
   ctx.font = `${weight} ${size}px ${font}`;
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
@@ -77,8 +84,8 @@ function drawStoneOven(ctx, x, y) {
     ctx.arc(x + 65 + dx, y - 226 + dy, r, 0, Math.PI * 2);
     ctx.fill();
   }
-  // The dome.
-  ctx.fillStyle = '#a1887f';
+  // The dome, warm brown (not grey) so the stone oven reads as baked clay.
+  ctx.fillStyle = '#9c7a5a';
   ctx.beginPath();
   ctx.arc(x, y - 80, 82, Math.PI, 0);
   ctx.closePath();
@@ -265,11 +272,14 @@ function drawOvenBody(ctx, oven, x, y) {
 }
 
 function drawOvenLabel(ctx, product, oven, x, y, selected, queueCount) {
-  // Name + price, then status + queue, clear of the crowd below.
-  text(ctx, `${product.name} $${product.price}`, x, y + 20, 16, '#fff3d6', 'center');
+  // Name + price, then status + queue, clear of the crowd below. The
+  // sold-vs-demand line lives in the oven view (the plot view), not here:
+  // a third label line would collide with the front-row ovens behind it
+  // and with the customers' names below it.
+  text(ctx, `${product.name} $${product.price}`, x, y + 20, 18, '#fff3d6', 'center');
   const status = oven.state === 'ready' ? 'READY' : oven.state === 'baking' ? `BAKING ${fmtTime(oven.timer)}` : 'IDLE — [L] LOAD';
   const queue = queueCount > 0 ? ` · Q${queueCount}` : '';
-  text(ctx, status + queue, x, y + 44, 14, oven.state === 'ready' ? '#81c784' : '#ffd32a', 'center');
+  text(ctx, status + queue, x, y + 44, 15, oven.state === 'ready' ? '#81c784' : '#ffd32a', 'center');
   if (selected) {
     ctx.strokeStyle = '#ffd32a';
     ctx.lineWidth = 4;
@@ -279,12 +289,34 @@ function drawOvenLabel(ctx, product, oven, x, y, selected, queueCount) {
 }
 
 /** One customer: a walking figure with a name when they matter, and a
- *  speech bubble when they have something to say. */
+ *  speech bubble when they have something to say. Drawn 1.35× the old
+ *  size so the figures read at sheet scale (a ~26px body was a ~13px smear
+ *  at 768×480); a walking customer also gets speed lines and a dust puff
+ *  at their feet, so the crowd reads as moving, not standing. The name and
+ *  the bubble sit ABOVE the head at a FIXED offset, not inside the figure
+ *  scale — a scaled name would rise into the station labels above the
+ *  crowd and collide with them. */
 function drawCustomer(ctx, c) {
   const bob = c.state === 'walking' ? Math.sin(c.bob) * 3 : 0;
   const shirt = ['#e84393', '#0984e3', '#00b894', '#fdcb6e', '#6c5ce7', '#d63031'][c.id % 6];
   ctx.save();
   ctx.translate(c.x, c.y + bob);
+  ctx.scale(1.35, 1.35);
+  // Speed lines + dust: the walking cue, behind the figure.
+  if (c.state === 'walking') {
+    ctx.strokeStyle = 'rgba(255, 243, 214, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-22, -14);
+    ctx.lineTo(-30, -14);
+    ctx.moveTo(-20, -4);
+    ctx.lineTo(-30, -4);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 243, 214, 0.7)';
+    ctx.beginPath();
+    ctx.ellipse(-14, 4, 6, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.fillStyle = shirt;
   roundRect(ctx, -11, -22, 22, 26, 8);
   ctx.fill();
@@ -303,21 +335,20 @@ function drawCustomer(ctx, c) {
     ctx.arc(16, -18, 8, 0, Math.PI * 2);
     ctx.fill();
   }
-  if (c.name) text(ctx, c.name, 0, -48, 15, '#ffffff', 'center');
+  ctx.restore();
+  // Name + speech, unscaled, just above the head (head top is y−54).
+  if (c.name) text(ctx, c.name, c.x, c.y + bob - 56, 20, '#ffffff', 'center');
   if (c.speech) {
-    // The bubble sits to the side, sized to the line, so it never covers
-    // the oven text above or a neighbour's name.
-    ctx.font = 'bold 14px "Trebuchet MS", sans-serif';
+    ctx.font = 'bold 15px "Trebuchet MS", sans-serif';
     const bubbleW = ctx.measureText(c.speech).width + 20;
     ctx.fillStyle = '#fff8e1';
-    roundRect(ctx, 14, -44, bubbleW, 26, 10);
+    roundRect(ctx, c.x + 18, c.y + bob - 58, bubbleW, 28, 10);
     ctx.fill();
     ctx.strokeStyle = '#4a2c0a';
     ctx.lineWidth = 2;
     ctx.stroke();
-    flatText(ctx, c.speech, 14 + bubbleW / 2, -31, 14, '#4a2c0a', 'center');
+    flatText(ctx, c.speech, c.x + 18 + bubbleW / 2, c.y + bob - 40, 15, '#4a2c0a', 'center');
   }
-  ctx.restore();
 }
 
 /** One staff member on the pavement: apron, and one line of name, role,
@@ -348,13 +379,13 @@ function drawStaff(ctx, s, x, y) {
 }
 
 /** A gold coin with a $ on it. */
-function drawCoin(ctx, x, y, r = 12) {
+function drawCoin(ctx, x, y, r = 15) {
   ctx.fillStyle = '#ffd32a';
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#b77900';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#8a5a12';
+  ctx.lineWidth = 3;
   ctx.stroke();
   text(ctx, '$', x, y + 1, r + 4, '#7a5200', 'center');
 }
@@ -365,11 +396,11 @@ function drawTopStrip(ctx, state) {
   ctx.fillRect(0, 0, W, 64);
   ctx.fillStyle = '#c8922a';
   ctx.fillRect(0, 64, W, 4);
-  flatText(ctx, 'OVEN STREET', 24, 34, 26, '#4a2c0a', 'left', 'bold', 'Palatino, "Palatino Linotype", serif');
-  flatText(ctx, `CASH ${money(state.cash)}`, 250, 34, 26, '#8a5a12', 'left');
-  flatText(ctx, `DAY ${state.day}/${state.seasonDays} ${state.weekday}`, 470, 34, 22, '#4a2c0a', 'left');
-  flatText(ctx, `REP ${state.rep.stars}★ ${state.rep.points}`, 660, 34, 22, '#b77900', 'left');
-  flatText(ctx, `CROWD +${state.critic.crowdBonus}`, 830, 34, 22, '#2e7d32', 'left');
+  flatText(ctx, 'OVEN STREET', 24, 34, 30, '#4a2c0a', 'left', '900', DISPLAY);
+  flatText(ctx, `CASH ${money(state.cash)}`, 268, 34, 30, '#8a5a12', 'left', '900');
+  flatText(ctx, `DAY ${state.day}/${state.seasonDays} ${state.weekday}`, 500, 34, 22, '#4a2c0a', 'left');
+  flatText(ctx, `REP ${state.rep.stars}★ ${state.rep.points}`, 690, 34, 22, '#b77900', 'left');
+  flatText(ctx, `CROWD +${state.critic.crowdBonus}`, 860, 34, 22, '#2e7d32', 'left');
   flatText(ctx, `RIVAL CINN $${state.rival.price} · OURS $${state.rival.ourPrice}`, 1240, 34, 18, '#8e1b1b', 'right');
 }
 
@@ -398,7 +429,8 @@ function drawDecisionBand(ctx, state) {
   ctx.lineWidth = 3;
   ctx.stroke();
   flatText(ctx, `CRITIC DAY ${state.critic.nextDay}: HOLD 12 SOURDOUGH +$${state.critic.holdBonus}`, 660, 89, 16, '#4a2c0a', 'center');
-  // Supply: the dawn prices, and how they moved.
+  // Supply: the dawn prices, and how they moved. Shortened to 'FUEL' so
+  // the line fits the box — the full 'OVEN FUEL $35' ran off the right edge.
   ctx.fillStyle = '#ffffff';
   roundRect(ctx, 868, 68, 396, 40, 10);
   ctx.fill();
@@ -407,9 +439,10 @@ function drawDecisionBand(ctx, state) {
   ctx.stroke();
   const supplyText = state.supply.map((s) => {
     const arrow = s.move < 0 ? `↓${-s.move}` : s.move > 0 ? `↑${s.move}` : '→';
-    return `${s.name} $${s.price} ${arrow}`;
+    const name = s.name === 'OVEN FUEL' ? 'FUEL' : s.name;
+    return `${name} $${s.price} ${arrow}`;
   }).join(' · ');
-  flatText(ctx, supplyText, 1066, 89, 16, '#2d3436', 'center');
+  flatText(ctx, supplyText, 1066, 89, 15, '#2d3436', 'center');
 }
 
 /** The bottom bar: the street formula and the scale numbers. */
@@ -424,10 +457,12 @@ function drawBottomBar(ctx) {
 
 /** The shared street scene: warm sky, brick pavement, ovens, staff, crowd. */
 function drawStreet(ctx, state, opts = {}) {
-  // Sky: warm morning peach, sun, clouds.
+  // Sky: a saturated warm morning — deep amber at the top, warm cream
+  // below. Pale washed out; the polish deepens it so the street reads warm,
+  // not flat.
   const sky = ctx.createLinearGradient(0, 0, 0, 320);
-  sky.addColorStop(0, '#ffe0a8');
-  sky.addColorStop(1, '#fff8e1');
+  sky.addColorStop(0, '#ffcf7d');
+  sky.addColorStop(1, '#ffe9b8');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = '#ffb300';
@@ -451,8 +486,8 @@ function drawStreet(ctx, state, opts = {}) {
     ctx.arc(cx + 48 * s, cy, 22 * s, 0, Math.PI * 2);
     ctx.fill();
   }
-  // The street: warm brick pavement, cream awning band.
-  ctx.fillStyle = '#d98c4a';
+  // The street: deep warm brick pavement, cream awning band.
+  ctx.fillStyle = '#cf7a33';
   ctx.fillRect(0, 300, W, 500);
   ctx.fillStyle = '#f5e6c8';
   ctx.fillRect(0, 300, W, 12);
@@ -489,20 +524,27 @@ function drawStreet(ctx, state, opts = {}) {
     flatText(ctx, 'TILL', 120, 707, 20, '#fff3d6', 'center');
   }
   // The crowd, the coins, the floats — then the staff in front of them,
-  // at the bottom edge, closest to the viewer.
+  // at the bottom edge, closest to the viewer. The coin feedback is the
+  // thing the eye catches first: big, bright, high contrast — a bright
+  // yellow float with a thick dark outline, and a larger coin — so it reads
+  // at sheet scale. The floats fade only half as fast as before (the staged
+  // ones are all at t 0, full brightness).
   for (const c of state.customers) drawCustomer(ctx, c);
   const staffX = [320, 640, 960];
   state.staff.forEach((s, i) => drawStaff(ctx, s, staffX[i], 706));
-  for (const coin of state.coins) drawCoin(ctx, coin.x, coin.y);
+  for (const coin of state.coins) drawCoin(ctx, coin.x, coin.y, 15);
   for (const f of state.floats) {
-    ctx.globalAlpha = Math.max(0, 1 - f.t);
-    text(ctx, f.text, f.x, f.y, 22, '#ffd32a', 'center');
+    ctx.globalAlpha = Math.max(0, 1 - f.t * 0.5);
+    text(ctx, f.text, f.x, f.y, 30, '#ffe135', 'center');
     ctx.globalAlpha = 1;
   }
 }
 
 /** The title screen: the live street with the title in clear space, and
- *  the showcase runs — the three numbers that prove the run so far. */
+ *  the showcase runs — the three numbers that prove the run so far. The
+ *  critic quote card sits to the right of the title card, in the empty
+ *  sky: the critic's own words from the Day 6 visit, with the score. Game
+ *  content, not a motto — the strongest sheet element in the band below us. */
 function drawTitle(ctx, state) {
   drawStreet(ctx, state, {});
   ctx.fillStyle = 'rgba(255, 243, 214, 0.94)';
@@ -511,10 +553,29 @@ function drawTitle(ctx, state) {
   ctx.strokeStyle = '#8a5a12';
   ctx.lineWidth = 3;
   ctx.stroke();
-  flatText(ctx, 'OVEN STREET', 640, 150, 44, '#4a2c0a', 'center', 'bold', 'Palatino, "Palatino Linotype", serif');
-  flatText(ctx, 'A BAKERY-STREET TYCOON · TIME THE BATCH · MIND THE MOOD', 640, 184, 17, '#8a5a12', 'center');
-  flatText(ctx, 'PRESS SPACE TO OPEN YOUR BAKERY', 640, 210, 18, '#8e1b1b', 'center');
-  flatText(ctx, 'SHOWCASE RUNS · OPENING WEEK $2,676 · CRITIC DAY 6 — 4.6★ · BEST DAY +$176', 640, 238, 14, '#8a5a12', 'center');
+  // A thin inner gold line: the title card reads as a designed signboard,
+  // not a plain cream box.
+  ctx.strokeStyle = '#c8922a';
+  ctx.lineWidth = 1;
+  roundRect(ctx, 338, 124, 604, 120, 10);
+  ctx.stroke();
+  flatText(ctx, 'OVEN STREET', 640, 156, 52, '#4a2c0a', 'center', '900', DISPLAY);
+  flatText(ctx, 'A BAKERY-STREET TYCOON · TIME THE BATCH · MIND THE MOOD', 640, 184, 18, '#8a5a12', 'center');
+  flatText(ctx, 'PRESS SPACE TO OPEN YOUR BAKERY', 640, 210, 19, '#8e1b1b', 'center');
+  flatText(ctx, 'SHOWCASE RUNS · OPENING WEEK $2,676 · CRITIC DAY 6 — 4.6★ · BEST DAY +$176', 640, 238, 15, '#8a5a12', 'center');
+  // The critic quote card: the Day 6 visit, in the critic's own words.
+  ctx.fillStyle = 'rgba(255, 248, 225, 0.97)';
+  roundRect(ctx, 980, 130, 284, 110, 12);
+  ctx.fill();
+  ctx.strokeStyle = '#8a5a12';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#8e1b1b';
+  ctx.fillRect(980, 130, 284, 8);
+  flatText(ctx, 'THE CRITIC SAYS', 1122, 158, 13, '#8a5a12', 'center');
+  flatText(ctx, '“THE SOURDOUGH IS', 1122, 184, 19, '#4a2c0a', 'center', '900', DISPLAY);
+  flatText(ctx, 'WORTH THE WAIT”', 1122, 206, 19, '#4a2c0a', 'center', '900', DISPLAY);
+  flatText(ctx, '— 4.6★ · DAY 6 VISIT', 1122, 230, 14, '#8e1b1b', 'center');
   drawDecisionBand(ctx, state);
   drawBottomBar(ctx);
 }
@@ -531,22 +592,24 @@ function drawOvenView(ctx, state) {
   ctx.strokeStyle = '#8a5a12';
   ctx.lineWidth = 4;
   ctx.stroke();
-  flatText(ctx, 'LOAD THE OVENS — BATCHES ARE THE GAME', 90, 128, 25, '#4a2c0a', 'left');
+  flatText(ctx, 'LOAD THE OVENS — BATCHES ARE THE GAME', 90, 128, 28, '#4a2c0a', 'left', '900', DISPLAY);
   flatText(ctx, 'Keys 1–4 pick · ↑/↓ batch · [L] load · [R] rest BIMO · [F] half-price stale', 90, 162, 16, '#2d3436', 'left');
   PRODUCTS.forEach((product, i) => {
     const oven = state.ovens[i];
     const y = 220 + i * 118;
-    // The oven's own silhouette, small — the card that says which oven
-    // bakes this product, and that three stations of it stand on the
-    // street. (First station of each product is stations 0–3.)
+    // The oven's own silhouette — large enough to read which oven bakes
+    // this product. (First station of each product is stations 0–3.)
     ctx.save();
     ctx.translate(120, y + 12);
-    ctx.scale(0.19, 0.19);
+    ctx.scale(0.24, 0.24);
     OVEN_DRAW[oven.oven](ctx, 0, 0);
     ctx.restore();
-    flatText(ctx, `${product.name} — ${product.ovenName}`, 150, y - 16, 22, '#4a2c0a', 'left');
-    flatText(ctx, `3 STATIONS · BATCH ${oven.batchSize} LOAVES · FUEL $2 · ${oven.state === 'ready' ? 'READY' : oven.state === 'baking' ? `BAKING ${fmtTime(oven.timer)} LEFT` : 'IDLE'}`, 150, y + 14, 17, '#2d3436', 'left');
-    flatText(ctx, `PRICE $${state.prices[product.id]} · SOLD ${(state.salesToday.find((s) => s.name === product.name) || { loaves: 0 }).loaves}`, 150, y + 40, 17, '#2d3436', 'left');
+    const sold = (state.salesToday.find((s) => s.name === product.name) || { loaves: 0 }).loaves;
+    const demand = state.demandToday ? state.demandToday[product.id] : 0;
+    const demandLine = demand > 0 ? ` · SOLD ${sold} / DEMAND ${demand}` : ` · SOLD ${sold}`;
+    flatText(ctx, `${product.name} — ${product.ovenName}`, 195, y - 16, 22, '#4a2c0a', 'left');
+    flatText(ctx, `3 STATIONS · BATCH ${oven.batchSize} LOAVES · FUEL $2 · ${oven.state === 'ready' ? 'READY' : oven.state === 'baking' ? `BAKING ${fmtTime(oven.timer)} LEFT` : 'IDLE'}`, 195, y + 14, 17, '#2d3436', 'left');
+    flatText(ctx, `PRICE $${state.prices[product.id]}${demandLine}`, 195, y + 40, 17, '#2d3436', 'left');
     if (state.selected === i) {
       ctx.strokeStyle = '#b71c1c';
       ctx.lineWidth = 4;
@@ -589,8 +652,11 @@ function drawFlow(ctx, state) {
   ctx.fillStyle = 'rgba(59, 36, 16, 0.92)';
   roundRect(ctx, 280, 124, 720, 56, 12);
   ctx.fill();
-  flatText(ctx, 'THE LUNCH RUSH — PAK DARO BUYS SOURDOUGH EVERY MORNING', 640, 144, 18, '#fff3d6', 'center');
-  flatText(ctx, `CRITIC SCORED ${state.critic.lastScore}★ YESTERDAY → +${state.critic.crowdBonus} CUSTOMERS TODAY`, 640, 168, 16, '#ffd32a', 'center');
+  ctx.strokeStyle = '#c8922a';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  flatText(ctx, 'THE LUNCH RUSH — PAK DARO BUYS SOURDOUGH EVERY MORNING', 640, 144, 20, '#fff3d6', 'center');
+  flatText(ctx, `CRITIC SCORED ${state.critic.lastScore}★ YESTERDAY → +${state.critic.crowdBonus} CUSTOMERS TODAY`, 640, 168, 17, '#ffd32a', 'center');
   drawDecisionBand(ctx, state);
   drawBottomBar(ctx);
 }
@@ -606,14 +672,14 @@ function drawProfit(ctx, state) {
   ctx.fillRect(0, 0, W, H);
   const ledger = state.ledger || canonicalDay7();
   const week = (state.dayLog && state.dayLog.length > 0) ? state.dayLog.slice(-7) : weekLog();
-  const mono = '"Courier New", monospace';
+  const mono = MONO;
   ctx.fillStyle = '#fff8e1';
   roundRect(ctx, 240, 80, 800, 700, 16);
   ctx.fill();
   ctx.strokeStyle = '#8a5a12';
   ctx.lineWidth = 4;
   ctx.stroke();
-  flatText(ctx, `DAY ${ledger.day} — PROFIT & LOSS`, 640, 122, 28, '#4a2c0a', 'center', 'bold', 'Palatino, "Palatino Linotype", serif');
+  flatText(ctx, `DAY ${ledger.day} — PROFIT & LOSS`, 640, 122, 30, '#4a2c0a', 'center', '900', DISPLAY);
   flatText(ctx, `CASH ${money(ledger.cash)} · GOAL ${money(GOAL_CASH)} BY DAY 30`, 640, 156, 19, '#2d3436', 'center');
   // --- Left column: the exact ledger. ---
   let y = 200;
@@ -658,7 +724,7 @@ function drawProfit(ctx, state) {
   flatText(ctx, 'PROFIT BY DAY — D1 TO D7', 860, 200, 19, '#4a2c0a', 'center');
   const baseY = 390;
   const maxProfit = Math.max(...week.map((r) => Math.abs(r.profit)), 1);
-  const barW = 32;
+  const barW = 36;
   const step = (1000 - 720) / week.length;
   week.forEach((row, i) => {
     const bx = 720 + i * step + (step - barW) / 2;
@@ -667,8 +733,8 @@ function drawProfit(ctx, state) {
     ctx.fillStyle = row.profit < 0 ? '#b71c1c' : isBest ? '#c8922a' : '#2e7d32';
     if (row.profit >= 0) ctx.fillRect(bx, baseY - h, barW, h);
     else ctx.fillRect(bx, baseY, barW, h);
-    flatText(ctx, row.profit >= 0 ? `+$${row.profit}` : `−$${-row.profit}`, bx + barW / 2, row.profit >= 0 ? baseY - h - 12 : baseY + h + 12, 13, '#4a2c0a', 'center');
-    flatText(ctx, `D${row.day}`, bx + barW / 2, 480, 13, '#2d3436', 'center');
+    flatText(ctx, row.profit >= 0 ? `+$${row.profit}` : `−$${-row.profit}`, bx + barW / 2, row.profit >= 0 ? baseY - h - 12 : baseY + h + 12, 14, '#4a2c0a', 'center');
+    flatText(ctx, `D${row.day}`, bx + barW / 2, 480, 14, '#2d3436', 'center');
   });
   ctx.fillStyle = '#4a2c0a';
   ctx.fillRect(710, baseY, 300, 2);
@@ -676,15 +742,31 @@ function drawProfit(ctx, state) {
   const last = week[week.length - 1];
   flatText(ctx, `CASH ${money(first.startCash)} → ${money(last.cash)} · +$${last.cash - first.startCash} IN ${week.length} DAYS`, 860, 515, 15, '#2d3436', 'center');
   const grade = gradeFor(ledger.profit);
-  flatText(ctx, `GRADE ${grade.grade}`, 860, 570, 44, '#8a5a12', 'center', 'bold', 'Palatino, "Palatino Linotype", serif');
-  flatText(ctx, `DAY ${ledger.day} PROFIT ${money(ledger.profit)} IS ${grade.ratio}×`, 860, 610, 16, '#4a2c0a', 'center');
-  flatText(ctx, 'THE $50/DAY PACE TO $4,000', 860, 634, 16, '#4a2c0a', 'center');
+  // The grade is the proof's headline: a big letter on a gold plaque, not
+  // a line of text. 64px, on a light gold background with a gold border.
+  ctx.fillStyle = '#ffecb3';
+  roundRect(ctx, 700, 522, 320, 68, 10);
+  ctx.fill();
+  ctx.strokeStyle = '#c8922a';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  flatText(ctx, `GRADE ${grade.grade}`, 860, 572, 64, '#8a5a12', 'center', '900', DISPLAY);
+  flatText(ctx, `DAY ${ledger.day} PROFIT ${money(ledger.profit)} IS ${grade.ratio}×`, 860, 612, 16, '#4a2c0a', 'center');
+  flatText(ctx, 'THE $50/DAY PACE TO $4,000', 860, 636, 16, '#4a2c0a', 'center');
   const bw = bestWorst();
   const bestDay = week.reduce((a, b) => (b.profit > a.profit ? b : a), week[0]);
   const worstDay = week.reduce((a, b) => (b.profit < a.profit ? b : a), week[0]);
-  flatText(ctx, `BEST: ${bw.best.label} +$${bw.best.amount}`, 860, 668, 16, '#2e7d32', 'center');
-  flatText(ctx, `WORST: ${bw.worst.label} −$${-bw.worst.amount}`, 860, 692, 16, '#8e1b1b', 'center');
-  flatText(ctx, `BEST DAY ${bestDay.day} +$${bestDay.profit} · WORST DAY ${worstDay.day} −$${-worstDay.profit}`, 860, 722, 15, '#4a2c0a', 'center');
+  // BEST and WORST each get their own tinted strip, so they read as the
+  // proof's verdict, not a footnote.
+  ctx.fillStyle = '#e8f5e9';
+  roundRect(ctx, 700, 648, 320, 28, 8);
+  ctx.fill();
+  flatText(ctx, `BEST: ${bw.best.label} +$${bw.best.amount}`, 860, 668, 19, '#2e7d32', 'center');
+  ctx.fillStyle = '#ffebee';
+  roundRect(ctx, 700, 680, 320, 28, 8);
+  ctx.fill();
+  flatText(ctx, `WORST: ${bw.worst.label} −$${-bw.worst.amount}`, 860, 700, 19, '#8e1b1b', 'center');
+  flatText(ctx, `BEST DAY ${bestDay.day} +$${bestDay.profit} · WORST DAY ${worstDay.day} −$${-worstDay.profit}`, 860, 728, 15, '#4a2c0a', 'center');
 }
 
 /** Paint one frame: the screen named by `screen`, over the live street. */

@@ -104,6 +104,12 @@ export const RIVAL = {
 /** The named regular who walks in every morning. */
 export const REGULAR = { name: 'PAK DARO', product: 'sourdough', note: 'buys sourdough every morning' };
 
+/** The canonical day's demand per product: sold + the walkaways who wanted
+ *  it but did not get one. 3 walkaways total (108 sold + 3 = 111 demand).
+ *  The stale 12 croissants are a separate avoidable loss (baked but unsold
+ *  at day end), not unmet demand. */
+export const DEMAND = { sourdough: 31, baguette: 25, croissant: 36, cinnamon: 19 };
+
 /** The live avoidable loss: 12 croissants go stale unless the price is
  *  halved. 12 x $3 = $36 at risk. [F] halves the croissant price to $1.50
  *  and the loaves sell instead: 12 x $1.50 = $18 saved. */

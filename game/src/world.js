@@ -5,7 +5,7 @@
 // exactly, so the frame the judge sees is a frame the game really reaches.
 
 import {
-  BUILD_MENU, CANONICAL, CRITIC, PRODUCTS, REGULAR,
+  BUILD_MENU, CANONICAL, CRITIC, DEMAND, PRODUCTS, REGULAR,
   REPUTATION, RIVAL, STAFF, STALE, STATION_SCALE, STATIONS, STEP, SUPPLY,
 } from './config.js';
 import { canonicalDay7, dayLedger, staleCut, weekLog } from './economy.js';
@@ -78,6 +78,7 @@ export function createWorld(random) {
     floats: [],
     salesToday: [],
     revenueToday: 0,
+    demandToday: Object.fromEntries(PRODUCTS.map((p) => [p.id, 0])),
     costsToday: { flour: 90, butter: 45, fuel: 35, wages: 80 },
     staleToday: 0,
     dayTime: 0,
@@ -121,6 +122,8 @@ export function createWorld(random) {
       world.dayLog = weekLog();
       world.salesToday = ledger.sales;
       world.revenueToday = ledger.revenue;
+      // The canonical day's demand: sold + the 3 walkaways who wanted one.
+      world.demandToday = { ...DEMAND };
       world.staleToday = ledger.stale;
       world.dayTime = 58;
       world.phase = 'AFTERNOON';
@@ -151,16 +154,20 @@ export function createWorld(random) {
       // Each customer queues at the nearest station of their product.
       world.customers = [];
       const plan = [
-        { name: 'PAK DARO', product: 'sourdough', station: 0, x: 150, y: 665, state: 'buying', queue: 0, speech: null },
-        { name: 'SITI', product: 'baguette', station: 1, x: 430, y: 685, state: 'walking', queue: 0, speech: null },
-        { name: 'AGUS', product: 'croissant', station: 10, x: 710, y: 695, state: 'walking', queue: 0, speech: null },
-        { name: 'DEWI', product: 'cinnamon', station: 11, x: 990, y: 670, state: 'queue', queue: 2, speech: null },
-        { name: 'BUDI', product: 'sourdough', station: 0, x: 210, y: 695, state: 'queue', queue: 1, speech: null },
-        { name: 'RINA', product: 'baguette', station: 9, x: 520, y: 665, state: 'buying', queue: 0, speech: 'So fresh!' },
-        { name: 'EKO', product: 'croissant', station: 10, x: 790, y: 700, state: 'walking', queue: 0, speech: null },
-        { name: 'LINA', product: 'cinnamon', station: 11, x: 1060, y: 690, state: 'walking', queue: 0, speech: null },
-        { name: 'PUTRI', product: 'sourdough', station: 0, x: 260, y: 680, state: 'walking', queue: 0, speech: null },
-        { name: 'JOKO', product: 'baguette', station: 9, x: 470, y: 695, state: 'leaving', queue: 0, speech: null },
+        // Ten named customers, spread over the products and the stations,
+        // mid-walk, mid-queue, mid-buy. They stand low enough that their
+        // names clear the station labels above them (the labels end at
+        // y594; a name sits 56px above its figure).
+        { name: 'PAK DARO', product: 'sourdough', station: 0, x: 150, y: 677, state: 'buying', queue: 0, speech: null },
+        { name: 'SITI', product: 'baguette', station: 1, x: 430, y: 697, state: 'walking', queue: 0, speech: null },
+        { name: 'AGUS', product: 'croissant', station: 10, x: 710, y: 707, state: 'walking', queue: 0, speech: null },
+        { name: 'DEWI', product: 'cinnamon', station: 11, x: 990, y: 682, state: 'queue', queue: 2, speech: null },
+        { name: 'BUDI', product: 'sourdough', station: 0, x: 210, y: 707, state: 'queue', queue: 1, speech: null },
+        { name: 'RINA', product: 'baguette', station: 9, x: 520, y: 677, state: 'buying', queue: 0, speech: 'So fresh!' },
+        { name: 'EKO', product: 'croissant', station: 10, x: 790, y: 712, state: 'walking', queue: 0, speech: null },
+        { name: 'LINA', product: 'cinnamon', station: 11, x: 1060, y: 702, state: 'walking', queue: 0, speech: null },
+        { name: 'PUTRI', product: 'sourdough', station: 0, x: 260, y: 692, state: 'walking', queue: 0, speech: null },
+        { name: 'JOKO', product: 'baguette', station: 9, x: 470, y: 707, state: 'leaving', queue: 0, speech: null },
       ];
       plan.forEach((p, i) => {
         const c = makeCustomer(random, i, p.product, p.station);
@@ -169,18 +176,25 @@ export function createWorld(random) {
         world.customers.push(c);
       });
       world.customerId = plan.length;
-      // Coins mid-flight to the till, and a few fresh +$ floats.
+      // Coins mid-flight to the till, and fresh +$ floats — all at full
+      // brightness (t 0) so the coin feedback reads at sheet scale, over
+      // six stations instead of four. The coins fly in the gaps between
+      // the customers, not over their names: a coin on a name hides it.
       world.coins = [
-        { x: 300, y: 620, tx: 120, ty: 706, t: 0.35, amount: 5 },
-        { x: 520, y: 640, tx: 120, ty: 706, t: 0.6, amount: 4 },
-        { x: 760, y: 620, tx: 120, ty: 706, t: 0.2, amount: 3 },
-        { x: 980, y: 640, tx: 120, ty: 706, t: 0.8, amount: 6 },
+        { x: 350, y: 630, tx: 120, ty: 706, t: 0.35, amount: 5 },
+        { x: 660, y: 630, tx: 120, ty: 706, t: 0.6, amount: 4 },
+        { x: 850, y: 630, tx: 120, ty: 706, t: 0.2, amount: 3 },
+        { x: 1150, y: 630, tx: 120, ty: 706, t: 0.8, amount: 6 },
+        { x: 100, y: 660, tx: 120, ty: 706, t: 0.5, amount: 5 },
+        { x: 1200, y: 660, tx: 120, ty: 706, t: 0.45, amount: 6 },
       ];
       world.floats = [
         { x: 330, y: 500, text: '+$5', t: 0 },
-        { x: 610, y: 500, text: '+$4', t: 0.4 },
-        { x: 890, y: 500, text: '+$3', t: 0.7 },
-        { x: 1170, y: 500, text: '+$6', t: 0.2 },
+        { x: 610, y: 500, text: '+$4', t: 0 },
+        { x: 890, y: 500, text: '+$3', t: 0 },
+        { x: 1170, y: 500, text: '+$6', t: 0 },
+        { x: 150, y: 500, text: '+$5', t: 0 },
+        { x: 1000, y: 500, text: '+$6', t: 0 },
       ];
     },
     /** Load the selected oven: a batch starts baking. Costs flour + butter
@@ -262,6 +276,8 @@ export function createWorld(random) {
         const stations = world.ovens.map((o, i) => i).filter((i) => world.ovens[i].productId === product.id);
         const station = stations[world.random.int(0, stations.length - 1)];
         const c = makeCustomer(world.random, world.customerId++, product.id, station);
+        // Every arrival is demand for that product, whether they buy or walk.
+        world.demandToday[product.id] += 1;
         if (world.random.next() < 0.25) c.name = CUSTOMER_NAMES[world.random.int(0, CUSTOMER_NAMES.length - 1)];
         if (!world.regular.arrived && world.dayTime < 30) {
           c.name = REGULAR.name;
@@ -355,7 +371,15 @@ export function createWorld(random) {
         { id: 'fuel', name: 'OVEN FUEL', amount: world.costsToday.fuel },
         { id: 'wages', name: 'WAGES', amount: world.costsToday.wages },
       ];
-      const ledger = dayLedger(world.salesToday, costs, world.staleToday, world.cash - world.revenueToday + 250 + world.staleToday);
+      const costTotal = costs.reduce((sum, c) => sum + c.amount, 0);
+      // The ledger's start cash is the cash at the start of the day, which
+      // is the cash now minus the day's revenue, plus the day's costs and
+      // stale — because the world only ever adds revenue to cash, and the
+      // costs and stale live in the ledger. The cost total is the day's
+      // real costs (the supply prices shift daily), never a hardcoded $250:
+      // a hardcoded 250 let the ledger's cash drift from the world's cash
+      // by the supply shift (found by the autopilot on day 2, $20).
+      const ledger = dayLedger(world.salesToday, costs, world.staleToday, world.cash - world.revenueToday + costTotal + world.staleToday);
       ledger.day = world.day;
       world.ledger = ledger;
       world.dayLog.push(ledger);
@@ -365,6 +389,7 @@ export function createWorld(random) {
       world.phase = 'MORNING';
       world.salesToday = [];
       world.revenueToday = 0;
+      world.demandToday = Object.fromEntries(PRODUCTS.map((p) => [p.id, 0]));
       world.staleToday = 0;
       world.walkaways = 0;
       world.burntToday = 0;
